@@ -1,0 +1,107 @@
+package scoop.ios
+
+import scoop.cli.CliParseException
+import scoop.platform.fs.*
+import scoop.collections.contains
+import scoop.test.*
+import scoop.text.*
+
+@Test
+private class XcodeTests {
+    @Test
+    fun `product uses App among multiple targets and preserves spaces`() {
+        val text = "[{\"target\":\"Build Scoop\",\"buildSettings\":{}}," +
+            "{\"target\":\"App\",\"buildSettings\":{\"TARGET_BUILD_DIR\":\"/Build Output\"," +
+            "\"WRAPPER_NAME\":\"My Counter.app\",\"PRODUCT_BUNDLE_IDENTIFIER\":\"org.test.counter\"}}]"
+        val app = product(text)
+        assertEquals("/Build Output/My Counter.app", app.path.display())
+        assertEquals("org.test.counter", app.bundleId)
+        assertFailsWith<ToolError> { product("[]") }
+        assertFailsWith<ToolError> { product("[{\"target\":\"App\",\"buildSettings\":{}}]") }
+    }
+
+    @Test
+    fun `run requires exactly one destination before starting a build`() {
+        val options = Run(None, "ios", false, None, None, None, None)
+        assertFailsWith<CliParseException> { options.execute() }
+        assertFailsWith<CliParseException> {
+            options.{simulator: Some("one"), device: Some("two")}.execute()
+        }
+    }
+
+    @Test
+    fun `framework assembly reuses inputs and derives the signing identifier from its plist`() {
+        withProjectRoot { root ->
+            val binary = root.child("ScoopApp")
+            tool(
+                Path.fromString("xcrun"),
+                [
+                    "--sdk",
+                    "iphonesimulator",
+                    "clang",
+                    "-target",
+                    "arm64-apple-ios17.0-simulator",
+                    "-dynamiclib",
+                    "-Wl,-adhoc_codesign",
+                    "-x",
+                    "c",
+                    "/dev/null",
+                    "-o",
+                    binary.decodeUtf8()
+                ]
+            )
+                .execute()
+            val header = root.child("scoop_app.h")
+            val bridge = root.child("AppApi.h")
+            header.writeText("int scoop_app_init(void);")
+            bridge.writeText("int step(void);")
+            val info = FrameworkInfo(
+                "dev.example.counter.scoop",
+                "iPhoneSimulator",
+                "17.0",
+                "1.0",
+                "1"
+            )
+            val products = root.child("Build Products")
+            val framework = products.child("ScoopApp.framework")
+            val output = framework.child("ScoopApp")
+            assemble(products, root, binary, header, bridge, info)
+            val modified = output.metadata().modifiedAt
+            assemble(products, root, binary, header, bridge, info)
+            assertEquals(modified, output.metadata().modifiedAt)
+            bridge.writeText("long current_step(void);")
+            assemble(products, root, binary, header, bridge, info)
+            assertEquals("long current_step(void);", framework.child("Headers/AppApi.h").readText())
+            val minimum = tool(
+                Path.fromString("/usr/bin/plutil"),
+                [
+                    "-extract",
+                    "MinimumOSVersion",
+                    "raw",
+                    "-o",
+                    "-",
+                    framework.child("Info.plist").decodeUtf8()
+                ]
+            )
+                .output()
+            assertEquals("17.0", minimum.trim())
+            val codesign = Path.fromString("/usr/bin/codesign")
+            tool(
+                codesign,
+                [
+                    "--force",
+                    "--sign",
+                    "-",
+                    "--preserve-metadata=identifier,entitlements,flags",
+                    framework.decodeUtf8()
+                ]
+            )
+                .execute()
+            val signature = tool(codesign, ["-d", "--verbose=2", framework.decodeUtf8()]) {
+                mergeError = true
+            }
+                .output()
+            assertTrue("Identifier=dev.example.counter.scoop" in signature.lines())
+        }
+    }
+}

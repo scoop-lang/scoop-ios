@@ -1,0 +1,133 @@
+package scoop.ios
+
+import scoop.platform.fs.*
+import scoop.test.*
+import scoop.text.*
+
+@Test
+private class ProjectTests {
+    @Test
+    fun `only selected scene events are forwarded`() {
+        assertEquals(HostFeatures(), parseFeatures(""))
+        for (
+            (features, url, notification) in [
+                ("[]", false, false),
+                ("['open-url']", true, false),
+                ("['notification-response']", false, true),
+                ("['notification-response', 'open-url', 'open-url']", true, true)
+            ]
+        ) {
+            val config = parseFeatures("host-features = " + features)
+            assertEquals(HostFeatures(url, notification), config)
+            val source = config.sceneHost()
+            assertEquals(url, source.contains("options.urlContexts"))
+            assertEquals(url, source.contains("openURLContexts contexts:"))
+            assertEquals(notification, source.contains("options.notificationResponse"))
+            assertFalse(source.contains("//__"))
+        }
+    }
+
+    @Test
+    fun `invalid tool settings are reported with the manifest location`() {
+        for (
+            text in [
+                "features = []",
+                "host-features = 'open-url'",
+                "host-features = [1]",
+                "host-features = [{ open-url = {} }]",
+                "host-features = ['open-uri']"
+            ]
+        ) {
+            assertFailsWith<ToolError> { parseFeatures(text) }
+        }
+        withProjectRoot { root ->
+            val path = root.child("counter")
+            val project = create(New(path.decodeUtf8(), "dev.example", None, None))
+            val pbx = project.child("project.pbxproj")
+            val before = pbx.readText()
+            val manifest = path.child("Cone.toml")
+            manifest
+                .writeText(
+                    manifest
+                        .readText()
+                        .replace("host-features = []", "host-features = ['open-uri']")
+                )
+            val error = assertFailsWith<ToolError> {
+                generate(resolveMember(Some(path.decodeUtf8()), "ios"))
+            }
+            assertTrue(error.message!!.contains("Cone.toml: invalid [tool.ios] at bytes "))
+            assertTrue(error.message!!.contains("open-uri"))
+            assertEquals(before, pbx.readText())
+        }
+    }
+
+    @Test
+    fun `new refuses invalid identifiers and never overwrites an app`() {
+        assertTrue(validBundle("dev.my-team.MyApp2"))
+        for (value in ["single", ".test", "dev..app", "dev.a_b", "dev.应用", "bad/id"])
+            assertFalse(validBundle(value))
+        withProjectRoot { root ->
+            val path = root.child("Counter Demo")
+            val options = New(path.decodeUtf8(), "dev.my-team", Some("counter"), None)
+            assertFailsWith<ToolError> { create(options.{group: "dev.EXAMPLE"}) }
+            assertFailsWith<ToolError> { create(options.{bundleId: Some("bad/value")}) }
+            assertFalse(path.exists())
+            val project = create(options)
+            assertTrue(path.child("Cone.toml").readText().contains("scoop.ui.style.liquidglass"))
+            assertFalse(path.child("Cone.lock").exists())
+            assertTrue(path.child("ios/App.xcconfig").readText().contains("dev.my-team.counter"))
+            val text = project.child("project.pbxproj").readText()
+            assertTrue(text.contains("xcode-framework"))
+            assertFalse(text.contains(root.display()))
+            val source = path.child("src/app.scoop")
+            source.writeText("user edit")
+            assertFailsWith<ToolError> { create(options) }
+            assertEquals("user edit", source.readText())
+        }
+    }
+
+    @Test
+    fun `generate preserves author files and refuses unrelated Xcode projects`() {
+        withProjectRoot { root ->
+            val path = root.child("counter")
+            val project = create(New(path.decodeUtf8(), "dev.example", None, None))
+            val manifest = path.child("Cone.toml")
+            val pbx = project.child("project.pbxproj")
+            val scheme = project.child("xcshareddata/xcschemes/App.xcscheme")
+            val source = path.child("ios/Generated/ScoopSceneHost.swift")
+            val delegate = path.child("ios/Host/SceneDelegate.swift")
+            val original = pbx.readText()
+            val baseline = source.readText()
+            val modified = pbx.metadata().modifiedAt
+            delegate.writeText("edited by author")
+            manifest
+                .writeText(
+                    manifest
+                        .readText()
+                        .replace("host-features = []", "host-features = ['open-url']")
+                )
+            val member = resolveMember(Some(path.decodeUtf8()), "ios")
+            generate(member)
+            assertTrue(source.readText().contains("options.urlContexts"))
+            assertEquals(modified, pbx.metadata().modifiedAt)
+            val time = source.metadata().modifiedAt
+            generate(member)
+            assertEquals(time, source.metadata().modifiedAt)
+            pbx.writeText(original + "\n")
+            scheme.writeText("outdated")
+            val custom = project.child("xcshareddata/xcschemes/Custom.xcscheme")
+            custom.writeText("personal")
+            generate(member.{metadata: None})
+            assertEquals(original, pbx.readText())
+            assertTrue(scheme.readText().contains("<Scheme"))
+            assertEquals("personal", custom.readText())
+            assertEquals("edited by author", delegate.readText())
+            assertEquals(baseline, source.readText())
+            pbx.writeText("{ objects = {}; }")
+            val error = assertFailsWith<ToolError> { generate(member) }
+            assertTrue(error.message!!.contains("has no Scoop build target"))
+            assertEquals("{ objects = {}; }", pbx.readText())
+            assertEquals(baseline, source.readText())
+        }
+    }
+}

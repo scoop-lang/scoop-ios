@@ -1,0 +1,113 @@
+package scoop.ios
+
+import scoop.compiler.includeStr
+import scoop.json.*
+import scoop.platform.fs.*
+import scoop.text.*
+import scoop.toml.*
+
+struct HostFeatures(val openUrl: Boolean = false, val notificationResponse: Boolean = false) {
+    fun sceneHost(): String {
+        var connection = ""
+        var openMethod = ""
+        if (openUrl) {
+            connection += "        self.scene(scene, openURLContexts: options.urlContexts)\n"
+            openMethod = includeStr("../templates/open-url.swift.inc")
+        }
+        if (notificationResponse)
+            connection += includeStr("../templates/notification-response.swift.inc")
+        return includeStr("../templates/ScoopSceneHost.swift.in")
+            .replace("//__CONNECTION_EVENTS__\n", connection)
+            .replace("//__OPEN_URL_METHOD__\n", openMethod)
+    }
+}
+
+fun parseFeatures(text: String): HostFeatures {
+    val table = Toml.parse(text).root
+    for (name in table.keys()) {
+        if (name != "host-features") fail("unknown field " + name)
+    }
+    val features = table["host-features"] ?: return HostFeatures()
+    if (features.kind != TomlKind.Array) fail("host-features must be a sequence of strings")
+    var urls = false
+    var notifications = false
+    for (feature in features.elements()) {
+        if (feature.kind != TomlKind.String) fail("invalid type: expected a host feature name")
+        when (feature.asString()) {
+            "open-url" -> urls = true
+            "notification-response" -> notifications = true
+            else -> fail("unknown host feature " + feature.asString())
+        }
+    }
+    return HostFeatures(urls, notifications)
+}
+
+private fun hostFeatures(member: Member): HostFeatures {
+    val config = member.metadata ?: return HostFeatures()
+    val span = config.field("span")
+    val start = span.field("start").asLong()
+    val end = span.field("end").asLong()
+    try {
+        return parseFeatures(config.field("toml").asString())
+    } catch (error: Exception) {
+        fail(
+            f"${member.manifest.display()}: invalid [tool.ios] at bytes ${start}..${end}: " +
+                (error.message ?: "invalid configuration")
+        )
+    }
+}
+
+// The relative path is a single-quoted shell argument inside an OpenStep string.
+fun quotedManifest(relative: String): String = relative
+    .replace("'", "'\\''")
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+    .replace("\n", "\\n")
+    .replace("\r", "\\r")
+
+private fun hasBuildTarget(path: Path): Boolean {
+    try {
+        val json = tool(
+            Path.fromString("/usr/bin/plutil"),
+            ["-convert", "json", "-o", "-", path.decodeUtf8()]
+        )
+            .output()
+        val target = Json.parse(json).field("objects").field("200000000000000000000020")
+        return target.field("isa").asString() ==
+            "PBXAggregateTarget" &&
+            target.field("name").asString() ==
+            "Build Scoop"
+    } catch (_error: Exception) {
+        return false
+    }
+}
+
+fun generate(member: Member): Path {
+    val features = hostFeatures(member)
+    val directory = member.directory
+    val host = directory.child("Host")
+    if (!host.hasKind(FileKind.Directory)) fail("missing UIKit host directory " + host.display())
+    for (name in ["App.xcconfig", "Info.plist", "Bridge/AppApi.h"]) {
+        val path = directory.child(name)
+        if (!path.isFile()) fail("missing Xcode input " + path.display())
+    }
+    val relative = relativeManifest(member.manifest, directory)
+    val project = directory.child("App.xcodeproj")
+    val pbx = project.child("project.pbxproj")
+    val text = includeStr("../templates/project.pbxproj")
+        .replace("__CONE_MANIFEST__", quotedManifest(relative))
+    pbx
+        .update(text) {
+            if (!hasBuildTarget(pbx))
+                fail(
+                    f"existing project ${
+                        pbx.display()
+                    } has no Scoop build target, move it before generating"
+                )
+        }
+    project
+        .child("xcshareddata/xcschemes/App.xcscheme")
+        .update(includeStr("../templates/App.xcscheme"))
+    directory.child("Generated/ScoopSceneHost.swift").update(features.sceneHost())
+    return project
+}

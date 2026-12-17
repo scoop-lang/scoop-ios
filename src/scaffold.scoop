@@ -1,0 +1,98 @@
+package scoop.ios
+
+import scoop.cli.*
+import scoop.compiler.includeStr
+import scoop.platform.env.*
+import scoop.platform.fs.*
+import scoop.text.*
+
+struct New(
+    @CliArgument(position = 0L, valueName = "PATH", help = "New project directory", required = true)
+    val path: String,
+    @CliOption(names = ["--group"], required = true, valueName = "GROUP", help = "Cone group")
+    val group: String,
+    @CliOption(names = ["--name"], valueName = "NAME", help = "Cone name (default: directory name)")
+    val name: String?,
+    @CliOption(
+        names = ["--bundle-id"],
+        valueName = "ID",
+        help = "Bundle identifier (default: <group>.<name>)"
+    )
+    val bundleId: String?
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<New>"])
+    companion object : CliArguments<New>
+}
+
+fun validBundle(value: String): Boolean {
+    if (!value.contains(".")) return false
+    for (part in value.split('.')) {
+        if (part == "") return false
+        for (c in part) {
+            if (!asciiLetter(c) && c !in '0'..'9' && c != '-') return false
+        }
+    }
+    return true
+}
+
+private fun setting(key: String, path: Path): String {
+    val value = path.decodeUtf8()
+    if (value.contains("\n") || value.contains("\r")) fail(key + " contains a line break")
+    return key + " = " + value + "\n"
+}
+
+private fun localSettings(): String {
+    val scoop = driver()
+    val bin = scoop.parent ?: fail("cannot locate the Scoop driver")
+    val root = bin.parent ?:
+        envPath("SCOOP_SYSROOT") ?:
+        (homeDirectory() ?: fail("HOME is unset")).child(".scoop")
+    var text = setting("SCOOP_TOOLCHAIN_ROOT", root)
+    text += setting("SCOOP_EXECUTABLE", scoop)
+    text += setting("SCOOP_IOS_EXECUTABLE", envPath("SCOOP_IOS_EXECUTABLE") ?: executablePath())
+    for (key in ["SCOOP_SYSROOT", "LLVM_SYS_221_PREFIX"]) {
+        val path = envPath(key) ?: continue
+        text += setting(key, path)
+    }
+    return text
+}
+
+fun create(options: New): Path {
+    val directory = absolute(options.path)
+    val name = options.name ?: directory.fileName?.decodeUtf8() ?: fail("supply --name")
+    val group = options.group
+    val packageId = packageName(group, name)
+    val bundle = options.bundleId ?: group + "." + name
+    if (!validBundle(bundle)) fail(f"invalid reverse-DNS bundle identifier '${bundle}'")
+    val manifest = includeStr("../templates/Cone.toml.in")
+        .replace("__GROUP__", group)
+        .replace("__NAME__", name)
+    val config = includeStr("../templates/App.xcconfig")
+        .replace("__BUNDLE_ID__", bundle)
+        .replace("__DISPLAY_NAME__", name)
+    val local = localSettings()
+    publishProject(directory) { root ->
+        val ios = root.child("ios")
+        root.child("Cone.toml").writeNew(manifest)
+        root
+            .child("src/app.scoop")
+            .writeNew(includeStr("../templates/app.scoop.in").replace("__PACKAGE__", packageId))
+        root
+            .child("src/ios.scoop")
+            .writeNew(includeStr("../templates/ios.scoop.in").replace("__PACKAGE__", packageId))
+        root.child(".gitignore").writeNew("/target/\n/ios/Local.xcconfig\nxcuserdata/\n")
+        ios.child("App.xcconfig").writeNew(config)
+        ios.child("Local.xcconfig").writeNew(local)
+        ios.child("Info.plist").writeNew(includeStr("../templates/Info.plist"))
+        ios.child("Host/AppDelegate.swift").writeNew(includeStr("../templates/AppDelegate.swift"))
+        ios
+            .child("Host/SceneDelegate.swift")
+            .writeNew(includeStr("../templates/SceneDelegate.swift"))
+        ios
+            .child("Host/Assets.xcassets/Contents.json")
+            .writeNew("{\n  \"info\": { \"author\": \"xcode\", \"version\": 1 }\n}\n")
+        ios.child("Bridge/AppApi.h").writeNew(includeStr("../templates/AppApi.h"))
+        generate(Member(root.child("Cone.toml"), ios, None))
+    }
+    return directory.child("ios/App.xcodeproj")
+}

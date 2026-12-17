@@ -1,0 +1,5 @@
+framework module ScoopApp {
+  header "scoop_app.h"
+  header "AppApi.h"
+  export *
+}

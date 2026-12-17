@@ -1,0 +1,132 @@
+package scoop.ios
+
+import scoop.map
+import scoop.orElse
+import scoop.platform.env.*
+import scoop.platform.fs.*
+import scoop.platform.process.*
+import scoop.platform.system.*
+import scoop.text.*
+
+class ToolError(message: String) : Exception(Some(message))
+
+fun fail(message: String): Nothing = throw ToolError(message)
+
+fun Path.child(name: String): Path = resolve(Path.fromString(name))
+
+fun absolute(name: String): Path = currentDirectory().child(name)
+
+fun envPath(name: String): Path? = environmentVariable(name)
+    .map { currentDirectory().resolve(Path.fromOsString(it)) }
+
+fun driver(): Path {
+    val explicit = envPath("SCOOP_EXECUTABLE").orElse { envPath("SCOOP_DRIVER") }
+    if (explicit != None) return explicit!!
+    val name = "scoop"
+    val commands = executablePath().parent ?: fail("cannot locate the command directory")
+    val bundled = commands.child("../../../bin/" + name).normalizeLexically()
+    if (bundled.isFile()) return bundled
+    val home = envPath("SCOOP_HOME").orElse { homeDirectory()?.child(".scoop") } ?:
+        return Path.fromString(name)
+    val installed = home.child("bin/" + name)
+    if (!installed.isFile()) return Path.fromString(name)
+    // The installer proxy lives above the versioned toolchain. IDE hooks also need
+    // the selected toolchain's target libraries and public header.
+    val installer = home.child("bin/scoop-install")
+    if (installer.isFile()) {
+        val selection = tool(installer, ["show", "--home", home.decodeUtf8()]).output()
+        for (line in selection.lines()) {
+            if (line.startsWith("Root: "))
+                return Path.fromString(line.removePrefix("Root: ")).child("bin/" + name)
+        }
+        fail("scoop-install show did not report a toolchain root")
+    }
+    return installed
+}
+
+fun Path.hasKind(kind: FileKind): Boolean {
+    try {
+        return metadata().kind == kind
+    } catch (error: PlatformException) {
+        if (error.kind == PlatformErrorKind.NotFound || error.kind == PlatformErrorKind.NotDirectory
+        )
+            return false
+        throw error
+    }
+}
+
+fun Path.isFile(): Boolean = hasKind(FileKind.Regular)
+
+fun Path.writeNew(text: String) {
+    (parent ?: fail("missing parent directory")).createDirectories()
+    writeText(text)
+}
+
+// Only replace generated files whose contents have changed.
+fun Path.update(text: String, beforeReplace: () -> Unit = {}) {
+    if (exists()) {
+        if (String.fromUtf8OrNone(readAllBytes()) == Some(text)) return
+        beforeReplace()
+    }
+    val directory = parent ?: fail("missing parent directory")
+    directory.createDirectories()
+    val temp = createTempFile(Some(directory))
+    try {
+        temp.writeText(text)
+        temp.moveTo(this, replaceExisting = true)
+    } finally {
+        if (temp.exists()) temp.delete()
+    }
+}
+
+fun publishProject(destination: Path, write: (Path) -> Unit) {
+    val parent = destination.parent ?: fail("destination must name a new directory")
+    if (destination.exists()) fail("project already exists: " + destination.display())
+    parent.createDirectories()
+    val staging = createTempDirectory(Some(parent))
+    try {
+        val candidate = staging.child("project")
+        candidate.createDirectory()
+        write(candidate)
+        candidate.moveTo(destination)
+    } finally {
+        staging.deleteRecursively()
+    }
+}
+
+fun tool(program: Path, values: Array<String>, configure: CommandBuilder.() -> Unit = {}): Command =
+    command(program) {
+        arguments = Array<OsString>(values.size) { OsString.fromString(values[it]) }
+        this.configure()
+    }
+
+private fun Command.start(): ChildProcess {
+    try {
+        return spawn(searchPath = !executable.isAbsolute)
+    } catch (error: PlatformException) {
+        fail("start " + executable.display() + ": " + (error.message ?: "I/O error"))
+    }
+}
+
+private fun Command.checkStatus(status: ExitStatus, output: String) {
+    val reason = when (status) {
+        case ExitStatus.Exited(val code) -> {
+            if (code == 0) return
+            f"exit status: ${code}"
+        }
+
+        case ExitStatus.Signaled(val signal) -> f"signal: ${signal}"
+    }
+    fail(f"${executable.display()} exited with ${reason}" + if (output == "") "" else "\n" + output)
+}
+
+fun Command.execute() {
+    checkStatus(start().use { it.wait() }, "")
+}
+
+fun Command.output(): String {
+    val result = copy { stdout = Stdio.Pipe }.start().use { it.communicate() }
+    if (result.status != ExitStatus.Exited(0))
+        checkStatus(result.status, String.fromUtf8Lossy(result.stdout))
+    return String.fromUtf8(result.stdout)
+}

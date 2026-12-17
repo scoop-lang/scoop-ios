@@ -1,0 +1,80 @@
+package scoop.ios
+
+import scoop.platform.fs.*
+import scoop.test.*
+import scoop.text.*
+
+fun withProjectRoot(block: (Path) -> Unit) {
+    val root = createTempDirectory()
+    try {
+        block(root)
+    } finally {
+        root.deleteRecursively()
+    }
+}
+
+@Test
+private class MemberTests {
+    @Test
+    fun `Cone names are validated before rendering escaped package identifiers`() {
+        assertEquals("`dev`.`my-team`.`when`", packageName("dev.my-team.when", "counter"))
+        for (invalid in ["", ".dot", "empty..name", "dev.team.", "Bad", "5x", "non_ascii", "中文"]) {
+            assertFailsWith<ToolError> { packageName(invalid, "app") }
+            assertFailsWith<ToolError> { packageName("dev", invalid) }
+        }
+        assertFailsWith<ToolError> { packageName("scoop", "scoop.core") }
+    }
+
+    @Test
+    fun `PM selects one native app and resolves a custom host under that member`() {
+        withProjectRoot { root ->
+            val app = root.child("one 中文")
+            val other = root.child("two")
+            root
+                .child("Cone.toml")
+                .writeNew("schema = 1\n[workspace]\nmembers = [\"one 中文\", \"two\"]\n")
+            val data = "schema = 1\n[cone]\ngroup = \"dev.example\"\nversion = \"0.1.0\"\n"
+            val manifest = app.child("Cone.toml")
+            manifest.writeNew(data + "name = \"app\"\nkind = \"native-app\"\n")
+            other.child("Cone.toml").writeNew(data + "name = \"lib\"\nkind = \"library\"\n")
+            val host = app.child("nested/host")
+            host.createDirectories()
+            val result = resolveMember(Some(manifest.decodeUtf8()), "nested/host")
+            assertEquals(manifest.canonicalize(), result.manifest.canonicalize())
+            assertEquals(host.canonicalize(), result.directory.canonicalize())
+            val expected = Path.fromString("..").child("..").child("Cone.toml")
+            assertEquals(expected.decodeUtf8(), relativeManifest(result.manifest, result.directory))
+            val ambiguous = assertFailsWith<ToolError> {
+                resolveMember(Some(root.decodeUtf8()), "ios")
+            }
+            assertTrue(ambiguous.message!!.contains("multiple members"))
+            val wrong = assertFailsWith<ToolError> {
+                resolveMember(Some(other.decodeUtf8()), "ios")
+            }
+            assertTrue(wrong.message!!.contains("native-app"))
+        }
+    }
+
+    @Test
+    fun `invalid PM responses cannot select a member`() {
+        assertFailsWith<ToolError> { selectedMember("{\"format\": 18, \"members\": []}", "ios") }
+        assertFailsWith<ToolError> { selectedMember("{\"format\": 19, \"members\": []}", "ios") }
+    }
+
+    @Test
+    fun `failed creation does not publish an incomplete project`() {
+        withProjectRoot { root ->
+            val dest = root.child("app")
+            assertFailsWith<ToolError> {
+                publishProject(dest) { work ->
+                    work.child("file").writeText("partial")
+                    fail("failed to generate")
+                }
+            }
+            assertFalse(dest.exists())
+            dest.createDirectory()
+            assertFailsWith<ToolError> { publishProject(dest) { fail("already exists") } }
+            assertTrue(dest.hasKind(FileKind.Directory))
+        }
+    }
+}

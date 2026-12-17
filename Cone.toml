@@ -1,0 +1,28 @@
+schema = 1
+
+[cone]
+group = "scoop"
+name = "scoop-ios"
+version = "0.1.0"
+kind = "executable"
+supported-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+license = "MIT OR Apache-2.0"
+description = "创建、构建和运行 Scoop iOS 应用，生成 Xcode 工程和 Swift 场景代理"
+categories = ["tools"]
+readme = "README.md"
+
+[test-dependencies]
+"scoop:scoop.test" = "0.1.0"
+
+[dependencies]
+"scoop:scoop.std" = "0.1.1"
+"scoop:scoop.cli" = "0.1.1"
+"scoop:scoop.platform" = "0.1.2"
+"scoop:scoop.json" = "0.1.1"
+"scoop:scoop.toml" = "0.1.1"
+
+[tool.install]
+subcommand = "ios"
+
+[publish]
+include = ["src", "templates", "tests", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]

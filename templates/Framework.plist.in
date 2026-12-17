@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>ScoopApp</string>
+    <key>CFBundleName</key><string>ScoopApp</string>
+    <key>CFBundlePackageType</key><string>FMWK</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleIdentifier</key><string>__BUNDLE_ID__</string>
+    <key>MinimumOSVersion</key><string>__MINIMUM__</string>
+    <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+    <key>CFBundleVersion</key><string>__BUILD__</string>
+    <key>CFBundleSupportedPlatforms</key><array><string>__PLATFORM__</string></array>
+</dict>
+</plist>

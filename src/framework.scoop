@@ -1,0 +1,203 @@
+package scoop.ios
+
+import scoop.cli.*
+import scoop.compiler.includeStr
+import scoop.json.*
+import scoop.platform.env.environmentVariable
+import scoop.platform.fs.*
+import scoop.text.*
+
+private fun setting(key: String): String = environmentVariable(key)?.decodeUtf8() ?:
+    fail("missing Xcode build setting " + key)
+
+struct Framework(
+    @CliArgument(position = 0L, valueName = "MANIFEST", required = true)
+    val manifest: String
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<Framework>"])
+    companion object : CliArguments<Framework>
+
+    fun execute() {
+        val(target, platform) = when (val sdk = setting("PLATFORM_NAME")) {
+            "iphoneos" -> ("aarch64-apple-ios", "iPhoneOS")
+            "iphonesimulator" -> ("aarch64-apple-ios-sim", "iPhoneSimulator")
+            else -> fail("unsupported iOS platform " + sdk)
+        }
+        val profile = when (val config = setting("CONFIGURATION")) {
+            "Debug" -> "debug"
+            "Release" -> "release"
+            else -> fail("unsupported Xcode configuration " + config)
+        }
+        val sysroot = Path.fromString(setting("SCOOP_SYSROOT"))
+        val temporary = Path.fromString(setting("TARGET_TEMP_DIR")).child("scoop")
+        val binary = temporary.child("ScoopApp")
+        val minimum = setting("IPHONEOS_DEPLOYMENT_TARGET")
+        val build = tool(
+            driver(),
+            [
+                "--sysroot",
+                sysroot.decodeUtf8(),
+                "build",
+                manifest,
+                "--target",
+                target,
+                "--profile",
+                profile,
+                "--ios-deployment-target",
+                minimum,
+                "--native-sysroot",
+                setting("SDKROOT"),
+                "--install-name",
+                "@rpath/ScoopApp.framework/ScoopApp",
+                "-o",
+                binary.decodeUtf8()
+            ]
+        )
+        try {
+            build.execute()
+        } catch (error: ToolError) {
+            if (!sysroot.child("lib/" + target + "/scoop.core.slib").isFile())
+                fail(
+                    f"missing ${target} libraries in ${
+                        sysroot.display()
+                    }: run `scoop-install component add ios` for this toolchain\n" +
+                        (error.message ?: "build failed")
+                )
+            throw error
+        }
+        val toolchain = Path.fromString(setting("SCOOP_TOOLCHAIN_ROOT"))
+        val installed = toolchain.child("share/scoop/include/scoop_app.h")
+        val header = if (installed.isFile()) installed else toolchain.child("include/scoop_app.h")
+        val bridge = Path.fromString(setting("SRCROOT")).child("Bridge/AppApi.h")
+        val info = FrameworkInfo(
+            setting("PRODUCT_BUNDLE_IDENTIFIER") + ".scoop", platform, minimum,
+            setting("MARKETING_VERSION"), setting("CURRENT_PROJECT_VERSION")
+        )
+        assemble(
+            Path.fromString(setting("BUILT_PRODUCTS_DIR")),
+            temporary,
+            binary,
+            header,
+            bridge,
+            info
+        )
+    }
+}
+
+private fun xml(value: String): String = value
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+
+struct FrameworkInfo(
+    val bundleId: String,
+    val platform: String,
+    val minimum: String,
+    val version: String,
+    val build: String
+) {
+    fun plist(): String = includeStr("../templates/Framework.plist.in")
+        .replace("__PLATFORM__", xml(platform))
+        .replace("__BUNDLE_ID__", xml(bundleId))
+        .replace("__MINIMUM__", xml(minimum))
+        .replace("__VERSION__", xml(version))
+        .replace("__BUILD__", xml(build))
+}
+
+private val contents = [
+    "ScoopApp",
+    "Headers/scoop_app.h",
+    "Headers/AppApi.h",
+    "Modules/module.modulemap",
+    "Info.plist"
+]
+
+private fun input(path: Path): JsonValue {
+    val metadata = path.metadata()
+    return jsonArray {
+        add(JsonValue.fromString(path.decodeUtf8()))
+        add(JsonValue.fromLong(metadata.size))
+        add(JsonValue.fromLong(metadata.modifiedAt.epochSeconds))
+        add(JsonValue.fromLong(metadata.modifiedAt.nanosecondsOfSecond.toLong()))
+    }
+}
+
+private fun complete(output: Path): Boolean {
+    for (name in contents)
+        if (!output.child(name).isFile()) return false
+    return true
+}
+
+fun assemble(
+    products: Path,
+    temporary: Path,
+    binary: Path,
+    header: Path,
+    bridge: Path,
+    info: FrameworkInfo
+) {
+    val output = products.child("ScoopApp.framework")
+    val record = temporary.child("framework-inputs.json")
+    val plist = info.plist()
+    val moduleMap = includeStr("../templates/module.modulemap")
+    val state = Json
+        .stringify(
+            jsonArray {
+                add(JsonValue.fromString(output.decodeUtf8()))
+                add(input(binary))
+                add(input(header))
+                add(input(bridge))
+                add(JsonValue.fromString(plist))
+                add(JsonValue.fromString(moduleMap))
+            }
+        )
+    if (record.isFile() && record.readText() == state && complete(output)) return
+    products.createDirectories()
+    val staging = createTempDirectory(Some(products))
+    try {
+        val candidate = staging.child("ScoopApp.framework")
+        candidate.child("Headers").createDirectories()
+        candidate.child("Modules").createDirectory()
+        val copy = candidate.child("ScoopApp")
+        // Preserve executable permissions and leave the linker's cached product untouched.
+        tool(Path.fromString("/bin/cp"), [binary.decodeUtf8(), copy.decodeUtf8()]).execute()
+        val _ = header.copyTo(candidate.child("Headers/scoop_app.h"))
+        val _ = bridge.copyTo(candidate.child("Headers/AppApi.h"))
+        // Let Embed & Sign take its identifier from the new Info.plist.
+        tool(Path.fromString("/usr/bin/codesign"), ["--remove-signature", copy.decodeUtf8()])
+            .execute()
+        candidate.child("Modules/module.modulemap").writeText(moduleMap)
+        candidate.child("Info.plist").writeText(plist)
+        if (output.exists()) exchange(candidate, output) else candidate.moveTo(output)
+        record.update(state)
+    } finally {
+        staging.deleteRecursively()
+    }
+}
+
+// Darwin can atomically replace a non-empty directory by exchanging both names.
+@Extern(name = "renamex_np")
+private fun renameWithFlags(from: Ptr<Byte>, to: Ptr<Byte>, flags: UInt): Int
+
+private const val renameSwap: UInt = 2u
+
+private fun exchange(candidate: Path, output: Path) {
+    @Unsafe {
+        val result = candidate
+            .withNativePath { source ->
+                @Unsafe {
+                    return@withNativePath output
+                        .withNativePath { destination ->
+                            @Unsafe {
+                                return@withNativePath renameWithFlags(
+                                    source,
+                                    destination,
+                                    renameSwap
+                                )
+                            }
+                        }
+                }
+            }
+        if (result != 0) fail("cannot exchange framework at " + output.display())
+    }
+}

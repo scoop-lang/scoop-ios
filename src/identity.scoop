@@ -1,0 +1,25 @@
+package scoop.ios
+
+import scoop.collections.*
+import scoop.text.*
+
+fun asciiLetter(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z'
+
+private fun validateCoordinate(field: String, value: String) {
+    val prefix = "invalid Cone coordinate " + field + ": "
+    for (part in value.split('.')) {
+        if (part == "" || part.getCharAt(0L) !in 'a'..'z')
+            fail(prefix + "segment must start with a lowercase ASCII letter")
+        for (c in part) {
+            if (c !in 'a'..'z' && c !in '0'..'9' && c != '-')
+                fail(prefix + "expected lowercase ASCII letters, digits and hyphens")
+        }
+    }
+}
+
+fun packageName(group: String, name: String): String {
+    validateCoordinate("group", group)
+    validateCoordinate("name", name)
+    if (group == "scoop" && name == "scoop.core") fail("scoop.core must be a library")
+    return group.split('.').joinToString(".") { "`" + it + "`" }
+}

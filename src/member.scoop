@@ -1,0 +1,59 @@
+package scoop.ios
+
+import scoop.collections.*
+import scoop.io.encoding.Base64
+import scoop.json.*
+import scoop.platform.fs.*
+import scoop.platform.system.*
+
+fun JsonValue.field(name: String): JsonValue = this[name] ?: fail("missing JSON field " + name)
+
+private fun hostPath(value: JsonValue): Path {
+    val encoding = value.field("encoding").asString()
+    val bytes = Base64.Default.decode(value.field("bytes").asString())
+    if (encoding != "UnixBytes") fail("invalid Unix member path")
+    return Path.fromOsString(OsString.fromByteArray(bytes))
+}
+
+struct Member(val manifest: Path, val directory: Path, val metadata: JsonValue?)
+
+fun selectedMember(json: String, projectDir: String): Member {
+    val response = Json.parse(json)
+    if (response.field("format").asLong() != 19L) fail("use matching scoop and scoop-ios tools")
+    val selected = response.field("members").elements().filter { it.field("selected").asBoolean() }
+    if (selected.size == 0L) fail("no selected Cone member")
+    if (selected.size != 1L) fail("multiple members selected; pass one native-app member path")
+    val member = selected[0L]
+    if (member.field("kind").asString() != "native-app")
+        fail(member.field("path").asString() + " requires a native-app Cone")
+    val metadata = member["tool"] ?: jsonObject {}
+    return Member(
+        hostPath(member.field("manifest")),
+        hostPath(member.field("directory")).child(projectDir),
+        metadata["ios"]
+    )
+}
+
+fun resolveMember(input: String?, projectDir: String): Member {
+    val pm = tool(driver(), ["pm", "--diagnostic-format", "human", "members", "--json"]) {
+        if (input != None) arg(OsString.fromString(input!!))
+    }
+    return selectedMember(pm.output(), projectDir)
+}
+
+// The host and manifest can be siblings, or the host can live inside the member.
+fun relativeManifest(manifest: Path, directory: Path): String {
+    val target = manifest.canonicalize()
+    val base = directory.canonicalize()
+    val source = base.components()
+    val dest = target.components()
+    var shared = 0L
+    while (shared < source.size && shared < dest.size && source[shared] == dest[shared])
+        shared += 1L
+    var path = Path.fromString("")
+    for (_i in shared until source.size)
+        path = path.child("..")
+    for (i in shared until dest.size)
+        path = path.resolve(Path.fromOsString(dest[i]))
+    return path.decodeUtf8()
+}

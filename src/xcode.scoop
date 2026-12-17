@@ -1,0 +1,191 @@
+package scoop.ios
+
+import scoop.cli.*
+import scoop.json.*
+import scoop.orElse
+import scoop.platform.env.*
+import scoop.platform.fs.*
+import scoop.platform.process.copy
+import scoop.platform.system.OsString
+
+enum Sdk {
+    simulator, device
+    fun platform(): String = if (this == Sdk.simulator) "iOS Simulator" else "iOS"
+}
+
+struct Build(
+    @CliArgument(position = 0L, valueName = "INPUT", help = "Member directory or Cone.toml")
+    val input: String?,
+    @CliOption(
+        names = ["--project-dir"],
+        valueName = "PATH",
+        help = "Host directory relative to the member",
+        defaultText = "ios"
+    )
+    val projectDir: String = "ios",
+    @CliFlag(names = ["--release"], help = "Use the Release configuration (default: Debug)")
+    val release: Boolean = false,
+    @CliOption(
+        names = ["--ios-deployment-target"],
+        valueName = "VERSION",
+        help = "Override the minimum iOS version of the host and the Scoop framework"
+    )
+    val minimum: String?,
+    @CliOption(
+        names = ["--derived-data"],
+        valueName = "PATH",
+        help = "Override Xcode's DerivedData directory"
+    )
+    val derivedData: String?,
+    @CliOption(names = ["--sdk"], help = "Generic destination", defaultText = "simulator")
+    val sdk: Sdk = Sdk.simulator,
+    @CliFlag(names = ["--no-sign"], help = "Build without development signing")
+    val noSign: Boolean = false
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<Build>"])
+    companion object : CliArguments<Build>
+
+    fun execute(id: String? = None): Product {
+        val project = generate(resolveMember(input, projectDir))
+        val version = minimum
+            .orElse { environmentVariable("IPHONEOS_DEPLOYMENT_TARGET")?.decodeUtf8() }
+        val destination = if (id == None)
+            "generic/platform=" + sdk.platform()
+        else
+            "platform=" + sdk.platform() + ",id=" + id!!
+        val config = if (release) "Release" else "Debug"
+        val args = ArrayList<String>()
+        for (
+            value in [
+                "-project",
+                project.decodeUtf8(),
+                "-scheme",
+                "App",
+                "-configuration",
+                config,
+                "-destination",
+                destination
+            ]
+        )
+            args.add(value)
+        if (derivedData != None) {
+            args.add("-derivedDataPath")
+            args.add(absolute(derivedData!!).decodeUtf8())
+        }
+        if (version != None) args.add("IPHONEOS_DEPLOYMENT_TARGET=" + version!!)
+        if (noSign)
+            args.add("CODE_SIGNING_ALLOWED=NO")
+        else if (sdk == Sdk.device) args.add("-allowProvisioningUpdates")
+        // A CLI build must run the same command even when the checkout has no local settings.
+        args
+            .add(
+                "SCOOP_IOS_EXECUTABLE=" +
+                    (envPath("SCOOP_IOS_EXECUTABLE") ?: executablePath()).decodeUtf8()
+            )
+        val xcode = tool(Path.fromString("xcodebuild"), args.toArray())
+        xcode.copy { arg(OsString.fromString("build")) }.execute()
+        val settings = xcode
+            .copy {
+                arg(OsString.fromString("-showBuildSettings"))
+                arg(OsString.fromString("-json"))
+            }
+            .output()
+        return product(settings)
+    }
+}
+
+struct Product(val path: Path, val bundleId: String)
+
+fun product(json: String): Product {
+    try {
+        for (entry in Json.parse(json).elements()) {
+            if (entry.field("target").asString() != "App") continue
+            val settings = entry.field("buildSettings")
+            val directory = Path.fromString(settings.field("TARGET_BUILD_DIR").asString())
+            return Product(
+                directory.child(settings.field("WRAPPER_NAME").asString()),
+                settings.field("PRODUCT_BUNDLE_IDENTIFIER").asString()
+            )
+        }
+    } catch (error: Exception) {
+        fail("read Xcode build settings JSON: " + (error.message ?: "invalid product"))
+    }
+    fail("Xcode returned no settings for the App target")
+}
+
+struct Run(
+    @CliArgument(position = 0L, valueName = "INPUT", help = "Member directory or Cone.toml")
+    val input: String?,
+    @CliOption(
+        names = ["--project-dir"],
+        valueName = "PATH",
+        help = "Host directory relative to the member",
+        defaultText = "ios"
+    )
+    val projectDir: String = "ios",
+    @CliFlag(names = ["--release"], help = "Use the Release configuration (default: Debug)")
+    val release: Boolean = false,
+    @CliOption(
+        names = ["--ios-deployment-target"],
+        valueName = "VERSION",
+        help = "Override the minimum iOS version of the host and the Scoop framework"
+    )
+    val minimum: String?,
+    @CliOption(
+        names = ["--derived-data"],
+        valueName = "PATH",
+        help = "Override Xcode's DerivedData directory"
+    )
+    val derivedData: String?,
+    @CliOption(
+        names = ["--simulator"],
+        valueName = "UDID",
+        help = "Install and launch on this simulator, booting it if needed"
+    )
+    val simulator: String?,
+    @CliOption(
+        names = ["--device"],
+        valueName = "UDID",
+        help = "Install and launch on this paired iOS device with development signing"
+    )
+    val device: String?
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<Run>"])
+    companion object : CliArguments<Run>
+
+    fun execute() {
+        if ((simulator == None) == (device == None))
+            usageError("select exactly one of --simulator and --device")
+        val sdk = if (simulator != None) Sdk.simulator else Sdk.device
+        val id = simulator ?: device!!
+        val app = Build(input, projectDir, release, minimum, derivedData, sdk, false)
+            .execute(Some(id))
+        val xcrun = Path.fromString("xcrun")
+        if (sdk == Sdk.simulator) {
+            tool(xcrun, ["simctl", "bootstatus", id, "-b"]).execute()
+            tool(xcrun, ["simctl", "install", id, app.path.decodeUtf8()]).execute()
+            tool(xcrun, ["simctl", "launch", "--terminate-running-process", id, app.bundleId])
+                .execute()
+        } else {
+            tool(
+                xcrun,
+                ["devicectl", "device", "install", "app", "--device", id, app.path.decodeUtf8()]
+            )
+                .execute()
+            tool(
+                xcrun,
+                [
+                    "devicectl",
+                    "device",
+                    "process",
+                    "launch",
+                    "--device",
+                    id,
+                    "--terminate-existing",
+                    app.bundleId
+                ]
+            )
+                .execute()
+        }
+    }
+}

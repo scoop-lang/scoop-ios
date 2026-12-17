@@ -1,0 +1,86 @@
+# scoop-ios
+
+用 Scoop 编写的 macOS 子命令。它从 `native-app` Cone 生成 Xcode 工程，维护共享 scheme 和 Swift 场景代理，可以构建、安装和启动 iPhone 或 iPad 应用。工程模板随可执行文件一起编译。
+
+## 从源码运行
+
+Scoop `0.1.0-alpha.7` 自带同名命令，会优先运行工具链内的版本，并拒绝安装同名子命令。在本仓库根目录执行以下命令，可以直接使用这里的实现。新项目会把该可执行文件的绝对路径写入本机配置。
+
+```sh
+scoop build . --release -o target/scoop-ios
+ios="$PWD/target/scoop-ios"
+"$ios" new ../counter --group dev.example
+cd ../counter
+"$ios" generate
+open ios/App.xcodeproj
+```
+
+创建工程不需要 iOS SDK。构建应用需要 Apple Silicon Mac、完整 Xcode 和 iOS 目标组件。使用 `scoop-install component add ios` 安装设备和模拟器资源。首次构建时，包管理器按清单下载 UI 等依赖。安装 iOS Simulator runtime 后，在 Xcode 选择共享 scheme `App` 和模拟器，按 ⌘R。应用显示数字 **0** 和 **Increment** 按钮，点击按钮会使计数加一。
+
+## 安装为子命令
+
+使用未自带 `ios` 的工具链时，在本仓库运行 `scoop install --path .`，然后用 `scoop ios --help` 查看命令。安装位置为 `$SCOOP_HOME/commands/scoop-ios`，默认在 `~/.scoop/commands/`。运行 `scoop uninstall scoop:scoop-ios` 可卸载。
+
+下文使用安装后的命令名。从源码运行时，将 `scoop ios` 换成上面的 `"$ios"`。
+
+## 命令
+
+```sh
+scoop ios new counter --group dev.example
+cd counter
+scoop ios generate
+scoop ios build --release --derived-data "Build Output"
+scoop ios build --sdk device --release --no-sign
+scoop ios run --simulator "$SIMULATOR_UDID"
+scoop ios run --device "$DEVICE_UDID" --release
+```
+
+- `new` 只创建不存在的目录。可用 `--name` 指定 Cone 名，用 `--bundle-id` 覆盖默认的 `<group>.<name>`。
+- `generate`、`build` 和 `run` 接受一个成员目录或 `Cone.toml` 路径。省略时从当前目录选择。工作区应选中唯一的 `native-app`。用 `--project-dir` 指定相对成员目录的宿主路径，默认是 `ios`。
+- `build` 默认使用 Debug 和 `--sdk simulator`，成功后最后一行输出实际 `.app` 路径。`--no-sign` 适用于免签构建。真机运行需要开发签名与配对设备。
+- `run` 必须指定 `--simulator` 或 `--device` 之一。可从 `xcrun simctl list devices available` 或 Xcode 的设备窗口获取标识。工具会在安装前启动指定模拟器。
+- 两个构建入口都会先同步工程。最低系统版本依次取 `--ios-deployment-target`、环境变量 `IPHONEOS_DEPLOYMENT_TARGET`、工程设置，模板默认值为 17.0。宿主和 Scoop framework 共用该版本。
+
+## 工程文件
+
+| 文件 | 维护方式 |
+| --- | --- |
+| `Cone.toml`、`src/app.scoop`、`src/ios.scoop` | 编辑依赖、计数器、主题和 UIKit 窗口回调。 |
+| `ios/Host/`、`ios/Bridge/AppApi.h` | 编辑 Swift 宿主、资源和应用的 C 函数表。 |
+| `ios/Info.plist`、`ios/App.xcconfig` | 编辑场景清单、版本、Bundle ID、签名和部署下限。 |
+| `ios/Local.xcconfig` | 本机工具路径与个人签名设置，已加入生成项目的 Git 忽略列表。 |
+| `ios/Generated/ScoopSceneHost.swift`、`project.pbxproj`、共享 `App.xcscheme` | 由 `generate` 更新，可提交。遇到缺少 Scoop 构建目标的同名工程时停止。 |
+
+应用自己的场景代理继承 `ScoopSceneHost<CounterSceneEvents>`。参考 [AppDelegate](templates/AppDelegate.swift) 和 [SceneDelegate](templates/SceneDelegate.swift)。在应用成员的清单中选择要转发的事件，再运行 `scoop ios generate`。默认两项均关闭。
+
+```toml
+[tool.ios]
+host-features = ["open-url", "notification-response"]
+```
+
+| 功能 | 传给 `src/ios.scoop` 的事件 |
+| --- | --- |
+| `open-url` | 事件 4，按 URL 逐个传递 `UIOpenURLContext`。先在 Info.plist 注册 URL scheme。 |
+| `notification-response` | 事件 5，因通知响应建立场景时传递 `UNNotificationResponse`。运行中的通知动作由应用的通知中心代理处理。 |
+
+场景连接事件 1 先于启动负载。场景和负载指针仅在主线程回调期间借用。需异步使用时先复制所需值或持有原生对象。应用或其依赖可通过 `[[native.swift]]` 接入 SwiftPM 静态库，通过 `[[native.libraries]]` 声明需要的系统 framework。
+
+## Xcode 如何调用 Scoop
+
+`new` 将当前驱动和子命令路径记录在 `ios/Local.xcconfig`。换机器、移动二进制文件或更新工具链后，可在该文件调整 `SCOOP_IOS_EXECUTABLE`、`SCOOP_TOOLCHAIN_ROOT`、`SCOOP_EXECUTABLE` 和 `SCOOP_SYSROOT`。如有需要可设置 `LLVM_SYS_221_PREFIX` 和 `DEVELOPMENT_TEAM`。命令行优先采用显式的 `SCOOP_EXECUTABLE`，其次采用驱动传来的 `SCOOP_DRIVER`。
+
+Xcode 的 Build Scoop 目标调用内部命令 `xcode-framework`。它按 SDK 和配置执行普通的 `scoop build`，在产品目录组装 `ScoopApp.framework`。二进制文件、两个头文件和版本等输入未变化且文件齐全时复用已有 framework。更新时先在临时目录内完成组装，移除副本上的临时签名后整体替换，由 Xcode 嵌入和签名。
+
+## 验证
+
+```sh
+scoop fmt . --check
+scoop check . --release
+scoop check . --tests --release
+scoop test . --release
+scoop build . --release -o target/scoop-ios
+python3 tests/cli.py
+scoop pm package . --check
+```
+
+Cone 测试使用真实 PM，framework 测试需要 Xcode 的模拟器 SDK 和 macOS 签名工具。Python 测试用本地子进程记录 Xcode 和设备工具的参数，检查启动顺序与失败退出，不接触实际设备。
