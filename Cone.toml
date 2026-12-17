@@ -7,6 +7,10 @@ version = "0.1.0"
 kind = "executable"
 supported-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
 license = "MIT OR Apache-2.0"
+authors = [{ name = "Scoop contributors", url = "https://github.com/scoop-lang" }]
+repository = "https://github.com/scoop-lang/scoop-ios"
+homepage = "https://scoop-lang.org/"
+keywords = ["ios", "xcode", "cli", "scoop"]
 description = "创建、构建和运行 Scoop iOS 应用，生成 Xcode 工程和 Swift 场景代理"
 categories = ["tools"]
 readme = "README.md"

@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: Expected Cone tag for the registry candidate
+        required: true
+        type: string
+    outputs:
+      scoop-version:
+        value: ${{ jobs.scoop.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  scoop:
+    uses: scoop-lang/scoop-base-cones/.github/workflows/latest-scoop.yml@1ee9feff8acee6b5c441f381ad0cbaa4f837f65c277cdf2483d7466a8db7bb7f
+
+  check:
+    needs: scoop
+    runs-on: xcode-27
+    defaults:
+      run:
+        working-directory: project
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: project
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Check package identity and release tag
+        id: cone
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          import tomllib
+
+          with open("Cone.toml", "rb") as source:
+              manifest = tomllib.load(source)
+          cone = manifest["cone"]
+          path = f"{cone['group']}/{cone['name']}"
+          if path != "scoop/scoop-ios" or cone["kind"] != "executable" or manifest["tool"]["install"]["subcommand"] != "ios":
+              raise SystemExit("Expected scoop:scoop-ios providing 'scoop ios'")
+          version = cone["version"]
+          expected = f"{path}/v{version}"
+          if os.environ["RELEASE_TAG"] and os.environ["RELEASE_TAG"] != expected:
+              raise SystemExit(f"Expected {expected} from Cone.toml")
+          print(f"archive={path}/{version}.tar.zst")
+          PY
+      - uses: actions/checkout@v7
+        with:
+          repository: scoop-lang/scoop-base-cones
+          ref: 1ee9feff8acee6b5c441f381ad0cbaa4f837f65c277cdf2483d7466a8db7bb7f
+          path: tools
+          sparse-checkout: .github/actions/install-scoop
+          persist-credentials: false
+      - uses: ./tools/.github/actions/install-scoop
+        with:
+          version: ${{ needs.scoop.outputs.version }}
+      - name: Check and test the iOS subcommand
+        run: |
+          scoop fmt . --check
+          scoop check . --release
+          scoop check . --tests --release
+          scoop test . --release
+          scoop build . --release -o target/scoop-ios
+          python tests/cli.py
+      - name: Build the generated counter for the iOS simulator
+        run: |
+          scoop-install target add aarch64-apple-ios-sim --skip-docs
+          app="$RUNNER_TEMP/counter"
+          target/scoop-ios new "$app" --group dev.example
+          target/scoop-ios build "$app" --sdk simulator --release --no-sign \
+            --derived-data "$RUNNER_TEMP/DerivedData"
+      - name: Check the source package and prepare a registry candidate
+        env:
+          ARCHIVE: ${{ steps.cone.outputs.archive }}
+        run: |
+          scoop pm package . --check --target-dir "$RUNNER_TEMP/dist"
+          scoop pm registry init --root "$RUNNER_TEMP/candidate"
+          scoop pm registry add --root "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/dist/package/$ARCHIVE"
+      - uses: actions/upload-artifact@v7
+        if: inputs.release-tag != ''
+        with:
+          name: registry-candidate
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          compression-level: 0
