@@ -78,7 +78,7 @@ jobs:
           python tests/cli.py
       - name: Build the generated counter for the iOS simulator
         run: |
-          scoop-install target add aarch64-apple-ios-sim --skip-docs
+          scoopup target add aarch64-apple-ios-sim --skip-docs
           app="$RUNNER_TEMP/counter"
           target/scoop-ios new "$app" --group dev.example
           target/scoop-ios build "$app" --sdk simulator --release --no-sign \

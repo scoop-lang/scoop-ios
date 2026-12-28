@@ -60,7 +60,7 @@ struct Framework(
                 fail(
                     f"missing ${target} libraries in ${
                         sysroot.display()
-                    }: run `scoop-install component add ios` for this toolchain\n" +
+                    }: run `scoopup component add ios` for this toolchain\n" +
                         (error.message ?: "build failed")
                 )
             throw error
