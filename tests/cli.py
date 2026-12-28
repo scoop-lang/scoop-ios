@@ -62,6 +62,27 @@ class CliTests(unittest.TestCase):
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def test_new_uses_selected_toolchain(self):
+        for key in ("SCOOP_EXECUTABLE", "SCOOP_DRIVER", "SCOOP_SYSROOT"):
+            self.env.pop(key, None)
+        for manager in ("scoopup", "scoop-install"):
+            with self.subTest(manager=manager):
+                home = self.root / manager
+                (home / "bin").mkdir(parents=True)
+                (home / "bin/scoop").touch()
+                command = home / "bin" / manager
+                command.write_text(
+                    '#!/bin/sh\n[ "$1" = show ] && [ "$2" = --home ] || exit 1\n'
+                    'echo "Root: $3/toolchains/selected"\n'
+                )
+                command.chmod(0o755)
+                self.project = home / "counter"
+                self.invoke("new", "--group", "dev.example", SCOOP_HOME=str(home))
+                local = (self.project / "ios/Local.xcconfig").read_text().splitlines()
+                root = home / "toolchains/selected"
+                self.assertIn(f"SCOOP_TOOLCHAIN_ROOT = {root}", local)
+                self.assertIn(f"SCOOP_EXECUTABLE = {root}/bin/scoop", local)
+
     def test_deployment_default_and_project_override(self):
         config = self.project / "ios/App.xcconfig"
         template = config.read_text()

@@ -32,14 +32,15 @@ fun driver(): Path {
     if (!installed.isFile()) return Path.fromString(name)
     // The installer proxy lives above the versioned toolchain. IDE hooks also need
     // the selected toolchain's target libraries and public header.
-    val installer = home.child("bin/scoop-install")
-    if (installer.isFile()) {
+    for (manager in ["scoopup", "scoop-install"]) {
+        val installer = home.child("bin/" + manager)
+        if (!installer.isFile()) continue
         val selection = tool(installer, ["show", "--home", home.decodeUtf8()]).output()
         for (line in selection.lines()) {
             if (line.startsWith("Root: "))
                 return Path.fromString(line.removePrefix("Root: ")).child("bin/" + name)
         }
-        fail("scoop-install show did not report a toolchain root")
+        fail(manager + " show did not report a toolchain root")
     }
     return installed
 }
