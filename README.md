@@ -15,7 +15,7 @@ cd ../counter
 open ios/App.xcodeproj
 ```
 
-创建工程不需要 iOS SDK。构建应用需要 Apple Silicon Mac、完整 Xcode 和 iOS 目标组件。使用 `scoop-install component add ios` 安装设备和模拟器资源。首次构建时，包管理器按清单下载 UI 等依赖。安装 iOS Simulator runtime 后，在 Xcode 选择共享 scheme `App` 和模拟器，按 ⌘R。应用显示数字 **0** 和 **Increment** 按钮，点击按钮会使计数加一。
+创建工程不需要 iOS SDK。构建应用需要 Apple Silicon Mac、完整 Xcode 和 iOS 目标组件。使用 `scoopup component add ios` 安装设备和模拟器资源。首次构建时，包管理器按清单下载 UI 等依赖。安装 iOS Simulator runtime 后，在 Xcode 选择共享 scheme `App` 和模拟器，按 ⌘R。应用显示数字 **0** 和 **Increment** 按钮，点击按钮会使计数加一。
 
 ## 安装为子命令
 
