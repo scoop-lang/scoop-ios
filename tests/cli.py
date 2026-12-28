@@ -62,6 +62,19 @@ class CliTests(unittest.TestCase):
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def test_deployment_default_and_project_override(self):
+        config = self.project / "ios/App.xcconfig"
+        template = config.read_text()
+        default = "IPHONEOS_DEPLOYMENT_TARGET = 17.4"
+        self.assertIn(default, template.splitlines())
+        custom = template.replace(default, "IPHONEOS_DEPLOYMENT_TARGET = 17.0")
+        config.write_text(custom)
+        self.env.pop("IPHONEOS_DEPLOYMENT_TARGET", None)
+        self.invoke("build")
+        self.assertEqual(config.read_text(), custom)
+        build, _ = self.calls()
+        self.assertFalse(any(arg.startswith("IPHONEOS_DEPLOYMENT_TARGET=") for arg in build))
+
     def test_unsigned_device_build(self):
         derived = self.root / "Build Here"
         result = self.invoke(
