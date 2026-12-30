@@ -87,9 +87,9 @@ Cone 测试使用真实 PM，framework 测试需要 Xcode 的模拟器 SDK 和 m
 
 ## CI 与发布
 
-推送到 `main` 或提交 PR 时，[CI](.github/workflows/ci.yml) 使用最新正式提供的 Scoop 工具链检查格式、编译、运行测试并验证源码包。在 macOS 上使用 Xcode 运行测试，再用新编译的 `scoop-ios` 创建计数器工程并构建免签模拟器应用。
+推送到 `main` 或提交 PR 时，[CI](.github/workflows/ci.yml) 在 Linux 上检查包信息并生成源码候选包。macOS 作业检查格式、编译并运行测试，验证源码包，再用新编译的 `scoop-ios` 创建计数器工程并构建免签模拟器应用。如果只改了 README、工作流或 actionlint 配置，且基准提交已通过主分支 CI，就复用已有的模拟器验证。手动运行 CI 仍会执行完整检查。
 
-[Release](.github/workflows/release.yml) 复用 CI，校验标签与 `Cone.toml` 的组、包名及版本一致，并使用同一次构建的 `registry-candidate` 发布到 Scoop Registry。
+[Release](.github/workflows/release.yml) 在 Linux 上校验标签与 `Cone.toml` 的组、包名及版本，使用本次生成的 `registry-candidate` 发布到 Scoop Registry。手动预演只使用 Linux。正式发布时，只有标签指向的提交已通过主分支 CI 才会跳过 Xcode 验证。
 
 1. 在 [Actions 的 Release 页面](https://github.com/scoop-lang/scoop-ios/actions/workflows/release.yml) 选择分支并手动输入 `scoop/scoop-ios/v0.2.0` 这样的标签。手动运行只在模拟 S3 中预演上传和重试，不写入 R2。
 2. 确认 [Actions 变量](https://github.com/scoop-lang/scoop-ios/settings/variables/actions) 中的 `R2_ENDPOINT_URL`、`R2_BUCKET_NAME` 指向 Registry，并在 [Actions secrets](https://github.com/scoop-lang/scoop-ios/settings/secrets/actions) 中填写 `R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。空值或 `REPLACE_ME` 会阻止发布。
