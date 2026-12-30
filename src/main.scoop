@@ -83,7 +83,7 @@ fun main(args: Array<String>): Int {
         }
         when (args[1L]) {
             "-h", "--help" -> print(overview)
-            "-V", "--version" -> println("scoop ios 0.1.1")
+            "-V", "--version" -> println("scoop ios 0.2.0")
 
             "help" -> {
                 if (args.size == 2L)

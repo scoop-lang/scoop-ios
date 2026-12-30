@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-在本仓库根目录执行以下命令可以直接使用这里的实现。Scoop 根据 [Cone.toml](Cone.toml) 的构建依赖自动准备 `scoop.cli` 生成器。新项目会把该可执行文件的绝对路径写入本机配置。
+使用 Scoop 0.2.0-alpha.1，在本仓库根目录执行以下命令。Scoop 根据 [Cone.toml](Cone.toml) 的构建依赖自动准备 `scoop.cli` 生成器。新项目会把该可执行文件的绝对路径写入本机配置。
 
 ```sh
 scoop build . --release -o target/scoop-ios
@@ -91,11 +91,11 @@ Cone 测试使用真实 PM，framework 测试需要 Xcode 的模拟器 SDK 和 m
 
 [Release](.github/workflows/release.yml) 复用 CI，校验标签与 `Cone.toml` 的组、包名及版本一致，并使用同一次构建的 `registry-candidate` 发布到 Scoop Registry。
 
-1. 在 [Actions 的 Release 页面](https://github.com/scoop-lang/scoop-ios/actions/workflows/release.yml) 选择分支并手动输入 `scoop/scoop-ios/v0.1.1` 这样的标签。手动运行只在模拟 S3 中预演上传和重试，不写入 R2。
+1. 在 [Actions 的 Release 页面](https://github.com/scoop-lang/scoop-ios/actions/workflows/release.yml) 选择分支并手动输入 `scoop/scoop-ios/v0.2.0` 这样的标签。手动运行只在模拟 S3 中预演上传和重试，不写入 R2。
 2. 确认 [Actions 变量](https://github.com/scoop-lang/scoop-ios/settings/variables/actions) 中的 `R2_ENDPOINT_URL`、`R2_BUCKET_NAME` 指向 Registry，并在 [Actions secrets](https://github.com/scoop-lang/scoop-ios/settings/secrets/actions) 中填写 `R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。空值或 `REPLACE_ME` 会阻止发布。
 3. 仅在准备正式发布时，给验证过的提交打上与清单匹配的标签并推送。推送标签会触发实际上传，更新包索引和搜索目录。
 
 ```sh
-git tag scoop/scoop-ios/v0.1.1
-git push origin refs/tags/scoop/scoop-ios/v0.1.1
+git tag scoop/scoop-ios/v0.2.0
+git push origin refs/tags/scoop/scoop-ios/v0.2.0
 ```

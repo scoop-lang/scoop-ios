@@ -177,7 +177,7 @@ fun assemble(
 
 // Darwin can atomically replace a non-empty directory by exchanging both names.
 @Extern(name = "renamex_np")
-private fun renameWithFlags(from: Ptr<Byte>, to: Ptr<Byte>, flags: UInt): Int
+private fun renameWithFlags(from: Ptr<Byte>, to: Ptr<Byte>, flags: UInt): Int !{}
 
 private const val renameSwap: UInt = 2u
 
