@@ -20,12 +20,16 @@ concurrency:
 jobs:
   ci:
     if: github.event.deleted != true
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/ci.yml
     with:
       release-tag: ${{ inputs.tag || github.ref_name }}
 
   registry:
     needs: ci
+    if: ${{ !cancelled() && needs.ci.result == 'success' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
