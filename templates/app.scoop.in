@@ -7,9 +7,9 @@ import scoop.ui.style.ThemeMode
 import scoop.ui.style.ThemeSource
 import scoop.ui.style.liquidglass.liquidGlassTheme
 
-internal val appTheme = ThemeSource(liquidGlassTheme())
+internal fun makeAppTheme(): ThemeSource = ThemeSource(liquidGlassTheme())
 
-internal fun useDarkAppearance(dark: Boolean) {
+internal fun useDarkAppearance(appTheme: ThemeSource, dark: Boolean) {
     val mode = if (dark) ThemeMode.Dark else ThemeMode.Light
     if (appTheme.current.value.tokens.mode != mode) appTheme.current.value = liquidGlassTheme(mode)
 }
